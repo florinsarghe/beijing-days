@@ -790,6 +790,25 @@ nav{display:none}
 .sheet{left:auto;width:440px;top:0;max-height:none;border-radius:0;transform:translateX(105%)}
 .sheet.on{transform:none}
 }
+.lnk{border:0;background:none;color:var(--red);font-size:14px;padding:0 4px;text-decoration:underline}
+.cm{padding:8px 0;border-top:1px solid var(--line)}
+.cm div{margin-top:2px}
+input,select{font:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg);color:var(--ink);min-height:44px;width:100%}
+input:focus,select:focus{outline:2px solid var(--me);outline-offset:1px}
+form label{display:block;margin:0 0 12px;font-size:14px;color:var(--mut)}
+form label input,form label select{margin-top:4px}
+.cform{display:flex;gap:8px;margin-top:8px}
+.cform input{flex:1}
+.feed{list-style:none;padding:0;margin:0}
+.feed li{padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.ld.s{border-style:dashed}
+.gate{position:fixed;inset:0;z-index:5000;background:var(--red);color:#fff;display:none;align-items:center;justify-content:center;padding:24px}
+.gate.on{display:flex}
+.gate form{width:100%;max-width:380px}
+.gate h2{font-size:40px;margin:0 0 6px}
+.gate input{font-size:22px;text-align:center;letter-spacing:.04em;margin:14px 0 10px;border:0}
+.gate .btn{width:100%;background:#1c1412}
+.gate .err{min-height:24px;margin:8px 0 0;font-weight:600}
 .deskTabs{display:none;gap:6px;flex-wrap:wrap}
 .deskTabs button{border:0;background:rgba(255,255,255,.15);color:#fff;border-radius:99px;padding:6px 12px;min-height:36px;font-size:14px}
 .deskTabs button.on{background:#fff;color:var(--red)}
@@ -815,6 +834,7 @@ nav{display:none}
 <button type="button" id="bhome" title="Your hotel">Hotel</button>
 <button type="button" id="bcity" title="Old city">City</button>
 <button type="button" id="ball" title="Whole trip incl. Great Wall">All</button>
+<button type="button" id="badd" title="Suggest a place">+ Add</button>
 <button type="button" id="bset" title="Set my spot by tapping the map">Set</button>
 <button type="button" id="bmode" title="Switch map style" hidden>Simple</button>
 </div>
@@ -830,6 +850,7 @@ nav{display:none}
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
 <div class="taxi" id="taxi" role="dialog"></div>
 <div class="toast" id="toast"></div>
+<div class="gate" id="gate" role="dialog" aria-modal="true"><form id="gform"><h2>Beijing Days<span class="zh" style="font-weight:400;opacity:.8"> 北京</span></h2><p id="gmsg">This is a private trip app. Enter the trip code the group shared with you.</p><input id="gin" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Trip code" aria-label="Trip code" required><button class="btn" type="submit" id="gbtn">Join the trip</button><p class="err" id="gerr" aria-live="polite"></p></form></div>
 
 <script>/* @preserve
  * Leaflet 1.9.4, a JS library for interactive maps. https://leafletjs.com
@@ -935,7 +956,75 @@ const ODD=[['卤煮','lǔzhǔ','offal stew'],['炒肝','chǎogān','liver & inte
 let S={loc:null,vis:[],want:[],dis:{}};
 try{const s=JSON.parse(localStorage.getItem('bjdays1')||'null');if(s)S=Object.assign(S,s)}catch(e){}
 const save=()=>{try{localStorage.setItem('bjdays1',JSON.stringify(S))}catch(e){}};
-const isVis=id=>S.vis.some(v=>v.id===id);
+
+/* Group sync through Supabase. With SB_URL empty, everything stays on this device. */
+const SB_URL='https://ohwslpyioupdbsaqjhec.supabase.co',SB_KEY='sb_publishable_H91seSfRsPMar1uppMQdIA_r7kJ7ENQ';
+const online=()=>!!(SB_URL&&SB_KEY);
+let G={visits:[],votes:[],sugs:[],comments:[]},OUT=[],SYNC={at:0,err:''},PICK=null,WHERE='here',busy=false;
+try{const g=JSON.parse(localStorage.getItem('bjgroup1')||'null');if(g){G=Object.assign(G,g.G||{});OUT=g.OUT||[]}}catch(e){}
+const gsave=()=>{try{localStorage.setItem('bjgroup1',JSON.stringify({G,OUT}))}catch(e){}};
+const ME=()=>S.me||'Me';
+const uid=()=>{try{return crypto.randomUUID()}catch(e){return'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==='x'?r:(r&3|8)).toString(16)})}};
+const isVis=id=>G.visits.some(v=>v.place_id===id);
+const mine=id=>G.visits.some(v=>v.place_id===id&&v.person===ME());
+const who=id=>[...new Set(G.visits.filter(v=>v.place_id===id).map(v=>v.person))];
+const voters=id=>[...new Set(G.votes.filter(v=>v.place_id===id).map(v=>v.person))];
+const myVis=()=>G.visits.filter(v=>v.person===ME()).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).map(v=>({id:v.place_id,t:Date.parse(v.at)}));
+const same=(a,b)=>a.place_id===b.place_id&&a.person===b.person;
+function applyOp(o){const d=o.d;
+ if(o.t==='visit'){if(!G.visits.some(v=>same(v,d)))G.visits.push(d)}
+ else if(o.t==='unvisit')G.visits=G.visits.filter(v=>!same(v,d));
+ else if(o.t==='vote'){if(!G.votes.some(v=>same(v,d)))G.votes.push(d)}
+ else if(o.t==='unvote')G.votes=G.votes.filter(v=>!same(v,d));
+ else if(o.t==='sug'){if(!G.sugs.some(x=>x.id===d.id))G.sugs.push(d)}
+ else if(o.t==='delsug')G.sugs=G.sugs.filter(x=>x.id!==d.id);
+ else if(o.t==='com'){if(!G.comments.some(x=>x.id===d.id))G.comments.push(d)}
+ else if(o.t==='delcom')G.comments=G.comments.filter(x=>x.id!==d.id)}
+function mergeSugs(){for(let i=P.length-1;i>=0;i--)if(P[i].sug){delete byId[P[i].id];P.splice(i,1)}
+ G.sugs.forEach(x=>{if(!isFinite(+x.lat)||!isFinite(+x.lng))return;const c=String(x.cat||'sight'),p={id:'s-'+x.id,sid:String(x.id),sug:1,must:0,cat:CAT[c]&&c!=='home'?c:'sight',n:String(x.name||'Suggestion'),zh:String(x.zh||''),lat:+x.lat,lng:+x.lng,d:String(x.note||''),g:[],tip:'',by:String(x.person||'')};P.push(p);byId[p.id]=p})}
+const editing=()=>{const a=document.activeElement;return!!a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)};
+function refresh(){mergeSugs();drawPins();if(!editing()){render();if($('#sheet').classList.contains('on')&&SEL&&byId[SEL]&&!$('#sform'))open(SEL,1)}}
+function act(t,d){if(online()&&!S.code){openGate();return}if(online()&&!S.me){openWho();return}const o={t,d};applyOp(o);if(online())OUT.push(o);gsave();refresh();flush()}
+async function api(path,o={}){const h={apikey:SB_KEY,'Content-Type':'application/json'};if(SB_KEY.startsWith('eyJ'))h.Authorization='Bearer '+SB_KEY;
+ const r=await fetch(SB_URL.replace(/\/+$/,'')+'/rest/v1/'+path,{method:o.method||'GET',headers:Object.assign(h,o.h||{}),body:o.body?JSON.stringify(o.body):undefined});
+ if(!r.ok){const e=new Error(await r.text());e.status=r.status;throw e}const t=await r.text();return t?JSON.parse(t):null}
+function badCode(){S.code=null;save();openGate('The trip code has changed. Ask the group for the new one.')}
+async function flush(){if(!online()||busy||!S.code)return;busy=true;
+ try{while(OUT.length){const o=OUT[0];
+  try{await api('rpc/trip_write',{method:'POST',body:{c:S.code,op:o.t,d:o.d}})}
+  catch(e){if(e.status===401||e.status===403){busy=false;badCode();return}if(e.status>=400&&e.status<500)SYNC.err='The server refused one change ('+e.status+'), so it was dropped.';else throw e}
+  OUT.shift();gsave()}}
+ catch(e){SYNC.err='No connection: your changes are saved and will sync later.'}
+ busy=false;await pull()}
+async function pull(){if(!online()||!S.code)return;
+ try{const r=await api('rpc/trip_data',{method:'POST',body:{c:S.code}})||{};
+  G={visits:r.visits||[],votes:r.votes||[],sugs:r.suggestions||[],comments:r.comments||[]};OUT.forEach(applyOp);gsave();SYNC.at=Date.now();if(!OUT.length&&!/refused/.test(SYNC.err))SYNC.err=''}
+ catch(e){if(e.status===401||e.status===403){badCode();return}SYNC.err=e.status?'Sync problem ('+e.status+'). Showing the last synced data.':'No connection: showing the last synced data.'}
+ refresh()}
+function openGate(msg){$('#gmsg').textContent=msg||'This is a private trip app. Enter the trip code the group shared with you.';$('#gerr').textContent='';$('#gate').classList.add('on');setTimeout(()=>{try{$('#gin').focus()}catch(e){}},50)}
+async function tryCode(c){c=String(c).trim();if(!c)return;const btn=$('#gbtn');btn.disabled=true;btn.textContent='Checking…';$('#gerr').textContent='';
+ try{const ok=await api('rpc/check_code',{method:'POST',body:{c}});
+  if(ok===true){S.code=c;save();$('#gate').classList.remove('on');$('#gin').value='';if(!S.me)openWho();flush()}
+  else $('#gerr').textContent='That code isn\'t right. Check it with the group and try again.'}
+ catch(e){$('#gerr').textContent=e.status===404?'The trip database is not set up yet: run the SQL setup in Supabase.':e.status?'The server had a problem ('+e.status+'). Try again in a minute.':'No internet connection. Connect, then try again.'}
+ btn.disabled=false;btn.textContent='Join the trip'}
+function migrate(){if(!S.vis||!S.vis.length)return;S.vis.forEach(v=>{const o={t:'visit',d:{place_id:v.id,person:ME(),at:new Date(v.t).toISOString()}};applyOp(o);if(online())OUT.push(o)});S.vis=[];save();gsave()}
+const ago=t=>{const m=Math.round((Date.now()-t)/60000);return m<1?'just now':m<60?m+' min ago':Math.round(m/60)+' h ago'};
+const fmtT=t=>new Date(t).toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+function openWho(){const names=[...new Set([].concat(G.visits,G.votes,G.sugs,G.comments).map(x=>x.person).filter(Boolean))];
+ $('#sheet').innerHTML=`<div class="grab"></div><h2>Who's using this phone?</h2><p>Your name is shown to the group next to what you visit, suggest and write.</p>${names.length?`<p class="mut small">Already in the group, tap your name:</p><div class="btns">${names.map(n=>`<button type="button" class="btn alt" data-iam="${esc(n)}">${esc(n)}</button>`).join('')}</div><p class="mut small">Or type a new one:</p>`:''}<form id="wform" class="cform"><input id="whoin" maxlength="30" placeholder="Your first name" autocomplete="given-name" value="${esc(S.me||'')}" required><button class="btn" type="submit">Save</button></form>`;
+ $('#sheet').classList.add('on')}
+function setMe(n){n=String(n).trim().slice(0,30);if(!n)return;S.me=n;save();migrate();closeSheet();refresh();flush()}
+function openSug(){if(online()&&!S.me){openWho();return}
+ $('#sheet').innerHTML=`<div class="grab"></div><button class="x" type="button" data-close aria-label="Close">×</button><h2>Suggest a place</h2><p class="mut">Everyone in the group will see it on the map and can vote for it.</p><form id="sform">
+ <label>Name<input id="sn" maxlength="80" required placeholder="e.g. Tea house by Houhai"></label>
+ <label>Chinese name or address, for the taxi card (optional)<input id="sz" maxlength="120"></label>
+ <label>Why go? (optional)<input id="sd" maxlength="300" placeholder="Friend recommended the dumplings"></label>
+ <label>Type<select id="sc">${['sight','hist','food','shop','fruit'].map(k=>`<option value="${k}">${CAT[k].n}</option>`).join('')}</select></label>
+ <p class="mut small" style="margin:0">Where is it?</p><div class="btns"><button class="btn" type="submit" data-where="here"${S.loc?'':' disabled'}>Where I am now</button><button class="btn alt" type="submit" data-where="map">Pick on the map</button></div></form>`;
+ $('#sheet').classList.add('on');$('#sheet').scrollTop=0}
+function finishSug(la,ln){const d=Object.assign(PICK,{lat:la,lng:ln});PICK=null;act('sug',d);showTab(desk()?'list':'map');open('s-'+d.id)}
+
 const desk=()=>matchMedia('(min-width:900px)').matches;
 let tab=desk()?'near':'map',F='all',gps='wait',setMode=false,ci=0;
 
@@ -982,14 +1071,14 @@ function drawPins(){
  const[W]=sz(),k=V.w/W,h0=V.w*sz()[1]/W,x0=V.cx-V.w/2,y0=V.cy-h0/2;
  const fs=14.5*k,sw=`stroke="var(--land)" stroke-width="${4*k}" paint-order="stroke"`;let h='';
  LBL.forEach(([t,la,ln,c,mw])=>{if(V.w>mw||V.w<1.2)return;const[x,y]=proj(la,ln);h+=`<text x="${x}" y="${y}" font-size="${12*k}" fill="var(--mut)" ${sw} text-anchor="${c?'middle':'start'}" font-style="italic">${esc(t)}</text>`});
- const vp=S.vis.map(v=>byId[v.id]).filter(Boolean);
+ const vp=myVis().map(v=>byId[v.id]).filter(Boolean);
  if(vp.length>1)h+=`<polyline points="${vp.map(p=>proj(p.lat,p.lng).join(',')).join(' ')}" fill="none" stroke="var(--gold)" stroke-width="${3*k}" stroke-dasharray="${7*k} ${5*k}" stroke-linecap="round"/>`;
  const boxes=[],order=[...P].sort((a,b)=>(b.must-a.must)||(a.cat==='food')-(b.cat==='food'));
  let pins='',labels='';
  {const[hx,hy]=proj(HOME.lat,HOME.lng);boxes.push([(hx-x0)/k-10,(hy-y0)/k-11,62,22])}
  order.forEach(p=>{const[x,y]=proj(p.lat,p.lng),v=isVis(p.id),r=(p.must?9:7)*k;
-  pins+=`<g class="pin" data-id="${p.id}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${r+10*k}" fill="transparent"/><circle cx="${x}" cy="${y}" r="${r}" fill="${v?'var(--gold)':CAT[p.cat].c}" stroke="var(--bg)" stroke-width="${2*k}"/>${v?`<path d="M${x-3.5*k} ${y}l${2.5*k} ${2.5*k} ${4.5*k} -${5*k}" fill="none" stroke="#1c1412" stroke-width="${2*k}"/>`:''}</g>`;
-  if(!(p.must&&V.w<28)&&!(V.w<6))return;
+  pins+=`<g class="pin" data-id="${p.id}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${r+10*k}" fill="transparent"/><circle cx="${x}" cy="${y}" r="${r}" fill="${v?'var(--gold)':CAT[p.cat].c}" stroke="var(--bg)" stroke-width="${2*k}"${p.sug?` stroke-dasharray="${2.5*k} ${2*k}"`:''}/>${v?`<path d="M${x-3.5*k} ${y}l${2.5*k} ${2.5*k} ${4.5*k} -${5*k}" fill="none" stroke="#1c1412" stroke-width="${2*k}"/>`:''}</g>`;
+  if(!((p.must||p.sug)&&V.w<28)&&!(V.w<6))return;
   const t=p.n.split(' (')[0],px=(x-x0)/k,py=(y-y0)/k,tw=t.length*7.8+4,bx=[px+r/k+3,py-10,tw,19];
   if(boxes.some(b=>bx[0]<b[0]+b[2]&&b[0]<bx[0]+bx[2]&&bx[1]<b[1]+b[3]&&b[1]<bx[1]+bx[3]))return;
   boxes.push(bx);labels+=`<text x="${x+r+3*k}" y="${y+4.5*k}" font-size="${fs}" font-weight="600" fill="var(--ink)" ${sw} pointer-events="none">${esc(t)}</text>`});
@@ -1004,22 +1093,22 @@ function drawPins(){
  $('#pins').innerHTML=h;
  if(real())lDraw();
 }
-const pts=new Map();let G=null,moved=0,downT=null;
+const pts=new Map();let GS=null,moved=0,downT=null;
 function w2(sx,sy){const[W,H,r]=sz(),h=V.w*H/W;return[V.cx-V.w/2+(sx-r.left)/W*V.w,V.cy-h/2+(sy-r.top)/H*h]}
 const clampW=w=>Math.max(.5,Math.min(140,w));
-function begin(){const a=[...pts.values()];if(a.length===1)G={t:1,x:a[0][0],y:a[0][1],cx:V.cx,cy:V.cy};else if(a.length>1){const m=[(a[0][0]+a[1][0])/2,(a[0][1]+a[1][1])/2];G={t:2,d:Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1])||1,w:V.w,wm:w2(m[0],m[1])}}}
+function begin(){const a=[...pts.values()];if(a.length===1)GS={t:1,x:a[0][0],y:a[0][1],cx:V.cx,cy:V.cy};else if(a.length>1){const m=[(a[0][0]+a[1][0])/2,(a[0][1]+a[1][1])/2];GS={t:2,d:Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1])||1,w:V.w,wm:w2(m[0],m[1])}}}
 svg.addEventListener('pointerdown',e=>{if(!pts.size){moved=0;downT=e.target}try{svg.setPointerCapture(e.pointerId)}catch(_){}pts.set(e.pointerId,[e.clientX,e.clientY]);begin()});
-svg.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId)||!G)return;pts.set(e.pointerId,[e.clientX,e.clientY]);const W=sz()[0],a=[...pts.values()];
- if(G.t===1){const dx=a[0][0]-G.x,dy=a[0][1]-G.y;moved=Math.max(moved,Math.hypot(dx,dy));V.cx=G.cx-dx*V.w/W;V.cy=G.cy-dy*V.w/W}
- else if(a.length>1){moved=99;const m=[(a[0][0]+a[1][0])/2,(a[0][1]+a[1][1])/2],d=Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1])||1;V.w=clampW(G.w*G.d/d);const[W2,H2,r]=sz(),h=V.w*H2/W2;V.cx=G.wm[0]-((m[0]-r.left)/W2-.5)*V.w;V.cy=G.wm[1]-((m[1]-r.top)/H2-.5)*h}
+svg.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId)||!GS)return;pts.set(e.pointerId,[e.clientX,e.clientY]);const W=sz()[0],a=[...pts.values()];
+ if(GS.t===1){const dx=a[0][0]-GS.x,dy=a[0][1]-GS.y;moved=Math.max(moved,Math.hypot(dx,dy));V.cx=GS.cx-dx*V.w/W;V.cy=GS.cy-dy*V.w/W}
+ else if(a.length>1){moved=99;const m=[(a[0][0]+a[1][0])/2,(a[0][1]+a[1][1])/2],d=Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1])||1;V.w=clampW(GS.w*GS.d/d);const[W2,H2,r]=sz(),h=V.w*H2/W2;V.cx=GS.wm[0]-((m[0]-r.left)/W2-.5)*V.w;V.cy=GS.wm[1]-((m[1]-r.top)/H2-.5)*h}
  req()});
-function up(e){if(!pts.has(e.pointerId))return;pts.delete(e.pointerId);if(pts.size){begin();return}G=null;if(moved<8&&e.type==='pointerup')tap(e)}
+function up(e){if(!pts.has(e.pointerId))return;pts.delete(e.pointerId);if(pts.size){begin();return}GS=null;if(moved<8&&e.type==='pointerup')tap(e)}
 svg.addEventListener('pointerup',up);svg.addEventListener('pointercancel',up);
 svg.addEventListener('wheel',e=>{e.preventDefault();const p=w2(e.clientX,e.clientY),f=Math.exp(e.deltaY*.0015);const nw=clampW(V.w*f),s=nw/V.w;V.cx=p[0]-(p[0]-V.cx)*s;V.cy=p[1]-(p[1]-V.cy)*s;V.w=nw;req()},{passive:false});
-function tap(e){if(setMode){const[x,y]=w2(e.clientX,e.clientY),[la,ln]=unproj(x,y);setLoc(la,ln,'manual');setSet(false);return}
+function tap(e){if(setMode){const[x,y]=w2(e.clientX,e.clientY),[la,ln]=unproj(x,y);const pk=PICK;setSet(false,pk?'x':'');if(pk){PICK=pk;finishSug(la,ln)}else setLoc(la,ln,'manual');return}
  const g=downT&&downT.closest&&downT.closest('.pin');if(g)open(g.dataset.id)}
 function go(cx,cy,w){V.cx=cx;V.cy=cy;if(w)V.w=w;setVB()}
-function setSet(on){setMode=on;$('#setb').classList.toggle('show',on);$('#bset').classList.toggle('act',on)}
+function setSet(on,txt){setMode=on;if(!on&&!txt)PICK=null;$('#setb span').textContent=txt||'Tap the map where you are now';$('#setb').classList.toggle('show',on);$('#bset').classList.toggle('act',on)}
 $('#bset').onclick=()=>setSet(!setMode);$('#setcancel').onclick=()=>setSet(false);
 function focusPt(la,ln,km,z){if(real())LM.setView(w2g(la,ln),z);else{const[x,y]=proj(la,ln);go(x,y,km)}}
 function fitPts(ps){if(!ps.length)return;if(real()){LM.fitBounds(L.latLngBounds(ps.map(p=>w2g(p.lat,p.lng))),{paddingTopLeft:[30,40],paddingBottomRight:[80,120],maxZoom:16});return}
@@ -1028,6 +1117,7 @@ $('#bhome').onclick=()=>focusPt(HOME.lat,HOME.lng,3,16);
 $('#bcity').onclick=()=>{if(real())LM.setView(w2g(39.915,116.3975),13);else go(0,-2.2,11)};
 $('#ball').onclick=()=>{if(real())fitPts(P.concat([HOME]));else go(1,-29,80)};
 $('#bme').onclick=()=>{if(S.loc)focusPt(S.loc.lat,S.loc.lng,Math.min(V.w,4),Math.max(real()?LM.getZoom():0,15));else{setSet(true);if(!desk())showTab('map')}};
+$('#badd').onclick=()=>openSug();
 $('#bmode').onclick=()=>{useStreet=!useStreet;applyMode()};
 
 /* Street map (Amap tiles via Leaflet). Works when the page is on a normal web address; inside Claude's viewer tiles are blocked and the drawn map stays. */
@@ -1042,15 +1132,15 @@ function lStart(){if(!window.L)return;try{
  const tl=L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=en&size=1&scale=1&style=8&x={x}&y={y}&z={z}',{subdomains:'1234',maxZoom:18,minZoom:8,attribution:'Map © AutoNavi (Amap)'});
  tl.on('tileload',()=>{if(!lOK){lOK=true;applyMode()}});tl.addTo(LM);lLayer=L.layerGroup().addTo(LM);
  LM.on('zoomend moveend',()=>{if(real())lDraw()});
- LM.on('click',e=>{if(setMode){const[la,ln]=g2w(e.latlng.lat,e.latlng.lng);setLoc(la,ln,'manual');setSet(false)}});
+ LM.on('click',e=>{if(setMode){const[la,ln]=g2w(e.latlng.lat,e.latlng.lng);const pk=PICK;setSet(false,pk?'x':'');if(pk){PICK=pk;finishSug(la,ln)}else setLoc(la,ln,'manual')}});
 }catch(e){LM=null}}
 function applyMode(){const r=real();$('#lmap').classList.toggle('on',r);$('#bmode').hidden=!lOK;$('#bmode').textContent=r?'Simple':'Street';$('#sublg').style.display=r?'none':'';if(r){LM.invalidateSize();lDraw()}else setVB()}
 function lDraw(){lLayer.clearLayers();const z=LM.getZoom();
- const vp=S.vis.map(v=>byId[v.id]).filter(Boolean);
+ const vp=myVis().map(v=>byId[v.id]).filter(Boolean);
  if(vp.length>1)L.polyline(vp.map(p=>w2g(p.lat,p.lng)),{color:'#e0a417',weight:4,dashArray:'8 6',interactive:false}).addTo(lLayer);
  const bx=[];{const hp=LM.latLngToContainerPoint(w2g(HOME.lat,HOME.lng));bx.push([hp.x-14,hp.y-14,70,28])}
- [...P].sort((a,b)=>b.must-a.must).forEach(p=>{const v=isVis(p.id),pt=LM.latLngToContainerPoint(w2g(p.lat,p.lng)),nm=p.n.split(' (')[0],bb=[pt.x+10,pt.y-10,nm.length*7.8+6,20];let lab=((p.must&&z>=13)||z>=15)&&!bx.some(b=>bb[0]<b[0]+b[2]&&b[0]<bb[0]+bb[2]&&bb[1]<b[1]+b[3]&&b[1]<bb[1]+bb[3]);if(lab)bx.push(bb);else bx.push([pt.x-10,pt.y-10,20,20]);const _=0,col=v?'#e0a417':({hist:'#b3261e',sight:'#3a55b8',food:'#c8661c',shop:'#0b7f86',fruit:'#2f8a4c'})[p.cat];
-  const ic=L.divIcon({className:'lpin',iconSize:[0,0],iconAnchor:[0,0],html:`<span class="ld${p.must?' m':''}" style="background:${col}">${v?'✓':''}</span>${lab?`<span class="ll">${esc(p.n.split(' (')[0])}</span>`:''}`});
+ [...P].sort((a,b)=>b.must-a.must).forEach(p=>{const v=isVis(p.id),pt=LM.latLngToContainerPoint(w2g(p.lat,p.lng)),nm=p.n.split(' (')[0],bb=[pt.x+10,pt.y-10,nm.length*7.8+6,20];let lab=(((p.must||p.sug)&&z>=13)||z>=15)&&!bx.some(b=>bb[0]<b[0]+b[2]&&b[0]<bb[0]+bb[2]&&bb[1]<b[1]+b[3]&&b[1]<bb[1]+bb[3]);if(lab)bx.push(bb);else bx.push([pt.x-10,pt.y-10,20,20]);const _=0,col=v?'#e0a417':({hist:'#b3261e',sight:'#3a55b8',food:'#c8661c',shop:'#0b7f86',fruit:'#2f8a4c'})[p.cat];
+  const ic=L.divIcon({className:'lpin',iconSize:[0,0],iconAnchor:[0,0],html:`<span class="ld${p.must?' m':''}${p.sug?' s':''}" style="background:${col}">${v?'✓':''}</span>${lab?`<span class="ll">${esc(p.n.split(' (')[0])}</span>`:''}`});
   L.marker(w2g(p.lat,p.lng),{icon:ic,keyboard:false,zIndexOffset:p.must?500:0}).on('click',()=>open(p.id)).addTo(lLayer)});
  L.marker(w2g(HOME.lat,HOME.lng),{icon:L.divIcon({className:'lpin',iconSize:[0,0],iconAnchor:[0,0],html:'<span class="lh">H</span><span class="ll" style="left:17px">Hotel</span>'}),zIndexOffset:800}).on('click',()=>open('home')).addTo(lLayer);
  if(S.loc){const g=w2g(S.loc.lat,S.loc.lng);if(S.loc.acc&&S.loc.src==='gps')L.circle(g,{radius:S.loc.acc,color:'#1677ff',weight:1,fillOpacity:.1,interactive:false}).addTo(lLayer);L.circleMarker(g,{radius:8,color:'#fff',weight:3,fillColor:'#1677ff',fillOpacity:1,interactive:false}).addTo(lLayer);
@@ -1067,11 +1157,11 @@ $('#locchip').onclick=()=>{if(S.loc){showTab(desk()?'near':'map');$('#bme').oncl
 function startGPS(){try{if(!navigator.geolocation)throw 0;navigator.geolocation.watchPosition(p=>{gps='on';setLoc(p.coords.latitude,p.coords.longitude,'gps',p.coords.accuracy)},()=>{gps='off';chip();render()},{enableHighAccuracy:true,maximumAge:15000,timeout:30000})}catch(e){gps='off';chip()}}
 const today=()=>new Date().toDateString();
 function nearest(){if(!S.loc)return null;let b=null;P.forEach(p=>{const d=dOf(p);if(!b||d<b.d)b={p,d}});return b}
-function autoVisit(){const n=nearest();if(!n||n.d>250||isVis(n.p.id)||S.dis[n.p.id]===today())return;
+function autoVisit(){const n=nearest();if(!n||n.d>250||mine(n.p.id)||S.dis[n.p.id]===today())return;
  const t=$('#toast');t.innerHTML=`<span>You're at <b>${esc(n.p.n)}</b>. Add it to your trip?</span><button class="ok" type="button">Mark visited</button><button class="no" type="button">Not now</button>`;t.classList.add('on');
  t.querySelector('.ok').onclick=()=>{toggleVis(n.p.id);t.classList.remove('on')};t.querySelector('.no').onclick=()=>{S.dis[n.p.id]=today();save();t.classList.remove('on')}}
-function toggleVis(id){if(isVis(id))S.vis=S.vis.filter(v=>v.id!==id);else S.vis.push({id,t:Date.now()});save();drawPins();render();if($('#sheet').classList.contains('on'))open(id)}
-function toggleWant(id){S.want=S.want.includes(id)?S.want.filter(x=>x!==id):S.want.concat(id);save();render()}
+function toggleVis(id){act(mine(id)?'unvisit':'visit',{place_id:id,person:ME(),at:new Date().toISOString()})}
+function toggleVote(id){act(voters(id).includes(ME())?'unvote':'vote',{place_id:id,person:ME()})}
 
 /* Views */
 const pip=p=>`<i class="pip" style="background:${isVis(p.id)?'var(--gold)':CAT[p.cat].c}"></i>`;
@@ -1081,7 +1171,7 @@ function vNear(){
  if(!n){h=`<h2>Where are you?</h2><div class="card"><p>${gps==='off'?'This view can\'t read your iPhone\'s location (it\'s blocked here, or you said no).':'Waiting for GPS…'} Set your spot by tapping the map, or press <b>I'm here</b> on any place.</p><div class="btns"><button class="btn" type="button" id="nset">Set my spot on the map</button><button class="btn alt" type="button" data-here="forbidden">Try: I'm at the Forbidden City</button></div></div>`}
  else if(n.d>60000){h=`<h2>You're ${fmtD(n.d)} from Beijing</h2><div class="card"><p>Everything here will light up when you arrive. To preview, set a spot on the map or tap <b>I'm here</b> on a place.</p><div class="btns"><button class="btn" type="button" id="nset">Set my spot on the map</button><button class="btn alt" type="button" data-here="forbidden">Preview: Forbidden City</button></div></div>`}
  else{const p=n.p,at=n.d<350;
-  h=`<div class="card here"><div class="mut small">${at?'You\'re at':'Nearest place · '+fmtD(n.d)+walk(n.d)}</div><h2>${esc(p.n)}</h2><div class="zh" style="font-size:20px;margin:-6px 0 10px">${esc(p.zh)}</div><p>${esc(p.d)}</p><ul class="gems">${p.g.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><div class="btns"><button class="btn alt" type="button" data-open="${p.id}">Tips & details</button><button class="btn alt" type="button" data-vis="${p.id}">${isVis(p.id)?'Visited ✓':'Mark visited'}</button></div></div>`;
+  h=`<div class="card here"><div class="mut small">${at?'You\'re at':'Nearest place · '+fmtD(n.d)+walk(n.d)}</div><h2>${esc(p.n)}</h2><div class="zh" style="font-size:20px;margin:-6px 0 10px">${esc(p.zh)}</div><p>${esc(p.d)}</p><ul class="gems">${p.g.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><div class="btns"><button class="btn alt" type="button" data-open="${p.id}">Tips & details</button><button class="btn alt" type="button" data-vis="${p.id}">${mine(p.id)?'I visited ✓':'I visited'}</button></div></div>`;
   const near=P.filter(q=>q!==p).map(q=>({q,d:dOf(q)})).filter(o=>o.d<2500).sort((a,b)=>a.d-b.d);
   const grp=(t,f,empty)=>{const l=near.filter(o=>f(o.q.cat));return`<h3>${t}</h3>`+(l.length?l.map(o=>rowH(o.q)).join(''):`<p class="mut">${empty}</p>`)};
   h+=grp('To see within 2.5 km',c=>c==='hist'||c==='sight'||c==='shop','Nothing big within walking distance; check the Must-see list.')+grp('Eat nearby (no spice)',c=>c==='food','No favourite restaurant close by. Look for 饺子 (dumplings) or 面 (noodle) signs, and show the no-chili card.')+grp('Fresh fruit nearby',c=>c==='fruit','Look for a 果多美 (Guoduomei) or any 水果 (fruit) shop: they are on almost every street.')}
@@ -1089,12 +1179,12 @@ function vNear(){
  h+=`<h3>Beijing gem</h3><div class="card"><p>${esc(CITY[ci%CITY.length])}</p><button class="btn alt" type="button" id="nextgem">Another one</button></div>`;
  return h}
 function vList(){
- const fs=[['all','All'],['hist','History'],['sight','Sights'],['shop','Markets'],['food','Eat'],['fruit','Fruit']];
- let l=P.filter(p=>F==='all'?true:p.cat===F);
- l.sort((a,b)=>(b.must-a.must)||((dOf(a)??0)-(dOf(b)??0)));
+ const fs=[['sug','Suggestions'],['all','All'],['hist','History'],['sight','Sights'],['shop','Markets'],['food','Eat'],['fruit','Fruit']];
+ let l=P.filter(p=>F==='all'?true:F==='sug'?p.sug:p.cat===F);
+ l.sort(F==='sug'?(a,b)=>voters(b.id).length-voters(a.id).length:(a,b)=>(b.must-a.must)||((dOf(a)??0)-(dOf(b)??0)));
  const m=P.filter(p=>p.must),mv=m.filter(p=>isVis(p.id)).length;
- return`<h2>Must-see list</h2><p class="mut">${mv} of ${m.length} must-sees done. Tick a circle to mark visited; tap a row for gems and tips.</p><div class="filters">${fs.map(([k,t])=>`<button type="button" data-f="${k}" class="${F===k?'on':''}">${t}</button>`).join('')}</div>`+
- l.map(p=>{const d=dOf(p);return`<div class="row"><button type="button" class="tick ${isVis(p.id)?'y':''}" data-vis="${p.id}" aria-label="Visited">✓</button><button type="button" class="t" data-open="${p.id}" style="border:0;background:none;text-align:left;padding:0"><b>${esc(p.n)}</b><span class="mut">${p.must?'<span class="tag must">Must-see</span>':''}${esc(CAT[p.cat].n)}${p.pr?' · '+esc(p.pr.split(' · ')[0]):''}</span></button>${d!=null&&d<200000?`<span class="dist">${fmtD(d)}</span>`:''}</div>`}).join('')}
+ return`<h2>Must-see list</h2><p class="mut">${mv} of ${m.length} must-sees visited by the group. Tick a circle when <b>you</b> visit; tap a row for gems, tips, votes and notes.</p><div class="btns"><button class="btn" type="button" id="sugbtn">+ Suggest a place</button></div><div class="filters">${fs.map(([k,t])=>`<button type="button" data-f="${k}" class="${F===k?'on':''}">${t}</button>`).join('')}</div>`+
+ (F==='sug'&&!l.length?`<div class="card"><p style="margin:0">No suggestions yet. Tap <b>+ Suggest a place</b> to add one for the group.</p></div>`:'')+l.map(p=>{const d=dOf(p),vc=voters(p.id).length,wh=who(p.id);return`<div class="row"><button type="button" class="tick ${mine(p.id)?'y':''}" data-vis="${p.id}" aria-label="Visited">✓</button><button type="button" class="t" data-open="${p.id}" style="border:0;background:none;text-align:left;padding:0"><b>${esc(p.n)}</b><span class="mut">${p.must?'<span class="tag must">Must-see</span>':''}${p.sug?'<span class="tag">Suggested by '+esc(p.by)+'</span>':''}${esc(CAT[p.cat].n)}${p.pr?' · '+esc(p.pr.split(' · ')[0]):''}${vc?' · '+vc+' want to go':''}${wh.length?' · visited: '+esc(wh.join(', ')):''}</span></button>${d!=null&&d<200000?`<span class="dist">${fmtD(d)}</span>`:''}</div>`}).join('')}
 function vEat(){
  const food=P.filter(p=>p.cat==='food').sort((a,b)=>(dOf(a)??0)-(dOf(b)??0)),fr=P.filter(p=>p.cat==='fruit');
  return`<h2>Eat like a local, no spice</h2><div class="card waiter"><div class="mut small">Show this to the waiter</div><div class="big zh">我不吃辣。<br>请不要放辣椒和花椒。</div><p class="mut" style="margin-top:8px">Wǒ bù chī là. Qǐng bú yào fàng làjiāo hé huājiāo. "I don't eat spicy food. Please no chili and no Sichuan pepper."</p><p class="small" style="margin:0">Also handy: <span class="zh">不要辣</span> bú yào là (no spice) · <span class="zh">你们的招牌菜是什么？</span> what's your signature dish?</p></div>
@@ -1108,13 +1198,19 @@ function vEat(){
  <div class="dishes">${FRUIT.map(([z,e,t])=>`<div class="dish"><div class="zh">${z}</div><b>${e}</b><i>${t}</i></div>`).join('')}</div><p class="mut small" style="margin-top:10px">December fruit; what's in season shifts week to week.</p>`}
 function vTrip(){
  const fmt=t=>new Date(t).toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
- const log=S.vis.map(v=>({v,p:byId[v.id]})).filter(o=>o.p);
- let h=`<h2>Your trip</h2><p class="mut">Places you mark visited join a gold trail on the map, in order.</p>`;
+ const log=myVis().map(v=>({v,p:byId[v.id]})).filter(o=>o.p);
+ let h=`<h2>Your trip</h2>`;
+ if(online()){const ppl={};[].concat(G.visits,G.votes,G.sugs,G.comments).forEach(x=>{if(x.person)ppl[x.person]=ppl[x.person]||0});G.visits.forEach(v=>ppl[v.person]++);
+  const ev=[].concat(G.visits.map(v=>({t:Date.parse(v.at),h:`<b>${esc(v.person)}</b> visited ${esc(byId[v.place_id]?byId[v.place_id].n:'a place')}`,id:v.place_id})),G.sugs.map(x=>({t:Date.parse(x.created_at),h:`<b>${esc(x.person)}</b> suggested ${esc(x.name)}`,id:'s-'+x.id})),G.comments.map(c=>({t:Date.parse(c.created_at),h:`<b>${esc(c.person)}</b> on ${esc(byId[c.place_id]?byId[c.place_id].n:'a place')}: “${esc(String(c.body).slice(0,90))}”`,id:c.place_id}))).filter(e=>isFinite(e.t)&&byId[e.id]).sort((a,b)=>b.t-a.t).slice(0,12);
+  h+=`<div class="card"><p style="margin:0 0 4px"><b>You are ${esc(ME())}</b> <button type="button" class="lnk" id="chname">change</button></p><p class="mut small" style="margin:0 0 8px">${esc(SYNC.err||(SYNC.at?'Group synced '+ago(SYNC.at):'Connecting to the group…'))}${OUT.length?' · '+OUT.length+' change'+(OUT.length>1?'s':'')+' waiting to send':''}</p>${Object.entries(ppl).map(([n,c])=>`<span class="tag">${esc(n)} · ${c} visited</span>`).join(' ')}</div>`;
+  h+=`<h3>Group activity</h3>`+(ev.length?`<ul class="feed">${ev.map(e=>`<li><button type="button" class="lnk" style="color:inherit;text-decoration:none;text-align:left;padding:0" data-open="${esc(e.id)}">${e.h}</button> <span class="mut small">${esc(ago(e.t))}</span></li>`).join('')}</ul>`:`<p class="mut">Nothing yet. Visits, suggestions and notes from everyone will show here.</p>`);
+  h+=`<h3>My visits</h3>`}
+ h+=`<p class="mut">Places you mark visited join a gold trail on the map, in order.</p>`;
  h+=log.length?log.map((o,i)=>`<button class="row" type="button" data-open="${o.p.id}"><span class="tick y">${i+1}</span><span class="t"><b>${esc(o.p.n)}</b><span class="mut">${esc(fmt(o.v.t))}</span></span></button>`).join('')+`<div class="btns"><button class="btn" type="button" id="copy">Copy trip log</button><button class="btn alt" type="button" id="showtrail">Show trail on map</button></div><textarea id="logtxt" rows="3" readonly style="display:none"></textarea>`:`<div class="card"><p>Nothing visited yet. When GPS sees you at a place it will offer to add it; you can also tick places on the Must-see list.</p></div>`;
  h+=`<h3>Tickets: what to book, and when</h3><p class="mut small">Times are Beijing time. Tick each one when done.</p>`+TODO.map(([id,t,w])=>`<div class="row"><button type="button" class="tick ${S.todo&&S.todo[id]?'y':''}" data-todo="${id}" aria-label="Done">✓</button><span class="t"><b>${esc(t)}</b><span class="mut">${esc(w)}</span></span></div>`).join('')+`<h3>What things cost</h3><div class="card small">${COSTS.map(([a,b])=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid var(--line)"><span>${esc(a)}</span><b style="white-space:nowrap">${esc(b)}</b></div>`).join('')}<p class="mut" style="margin:8px 0 0">Rough 2026 prices in yuan (¥). Ticket prices are winter prices per adult; restaurant prices vary.</p></div>`;
  h+=`<h3>Suggested plan</h3><p class="mut small">Gold = visited. Tap a place for details.</p>`+DAYS.map(d=>`<div class="day"><h4>${esc(d.n)}</h4>${d.ids.map(id=>`<button type="button" data-open="${id}" class="${isVis(id)?'y':''}">${esc(byId[id].n.split(' (')[0])}</button>`).join('')}${!/Spare|Near your/.test(d.n)?`<p class="small" style="margin:6px 0 0"><b>Tickets about ¥${d.ids.reduce((a,id)=>a+(byId[id].c||0),0)} per person</b> + food & transport</p>`:''}${d.note?`<p class="mut small" style="margin:6px 0 0">${esc(d.note)}</p>`:''}</div>`).join('');
  h+=`<h3>Good to know in China</h3><div class="card small"><p><b>Pay</b> with Alipay or WeChat Pay linked to your foreign card; many places take no cash or cards.</p><p><b>Maps:</b> Google Maps doesn't work; Apple Maps does. The Directions buttons open Apple Maps.</p><p><b>Book ahead</b> (passport needed): Forbidden City, Tiananmen Square, National Museum. Many museums close on Mondays.</p><p style="margin:0"><b>Taxis:</b> Didi app, or show the driver the big Chinese card on any place.</p></div>
- <p class="mut small">Your visits are saved in this browser on this phone only. Copy the log now and then to keep it.</p>`;
+ ${online()?'':'<p class="mut small">This copy is not connected to the group: visits are saved on this device only.</p>'}`;
  return h}
 function render(){const m={near:vNear,list:vList,eat:vEat,trip:vTrip};if(m[tab])$('#v-'+tab).innerHTML=m[tab]()}
 
@@ -1127,20 +1223,30 @@ function showTab(k){if(desk()&&k==='map')k='near';tab=k;document.querySelectorAl
 matchMedia('(min-width:900px)').addEventListener('change',()=>showTab(tab));
 
 /* Place sheet & taxi card */
-function open(id){const p=byId[id];if(!p)return;if(SEL!==id){SEL=id;drawPins()}const d=dOf(p),v=isVis(id),w=S.want.includes(id);
- $('#sheet').innerHTML=`<div class="grab"></div><button class="x" type="button" data-close aria-label="Close">×</button><div class="mut small">${esc(CAT[p.cat].n)}${p.must?' · must-see':''}${d!=null?' · '+fmtD(d)+' away':''}</div><h2>${esc(p.n)}</h2><div class="zhn zh">${esc(p.zh)}</div><p>${esc(p.d)}</p>${p.pr?`<div class="card"><div class="mut small">${p.cat==='food'||p.cat==='fruit'?'Typical prices':'Ticket price per adult'}</div><div style="font-size:20px;font-weight:700;line-height:1.3;margin:2px 0 8px">${esc(p.pr)}</div><b>${esc(BK[p.bk][0])}</b><p class="small" style="margin:2px 0 0">${esc(BK[p.bk][1])}</p></div>`:''}
- <div class="btns"><button class="btn" type="button" data-vis="${id}">${v?'Visited ✓ (undo)':'Mark visited'}</button><a class="btn alt" href="https://maps.apple.com/?q=${encodeURIComponent(p.zh)}&ll=${p.lat},${p.lng}" target="_blank" rel="noopener">Directions</a><button class="btn alt" type="button" data-taxi="${id}">Taxi card</button><button class="btn alt" type="button" data-here="${id}">I'm here</button><button class="btn alt" type="button" data-onmap="${id}">On map</button></div>
- <h3>Gems</h3><ul class="gems">${p.g.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><h3>Tips</h3><p>${esc(p.tip)}</p>`;
- $('#sheet').classList.add('on');$('#sheet').scrollTop=0}
+function open(id,keep){const p=byId[id];if(!p)return;if(SEL!==id){SEL=id;drawPins()}const d=dOf(p),v=mine(id),wh=who(id),vs=voters(id),cs=G.comments.filter(c=>c.place_id===id).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)),st=$('#sheet').scrollTop;
+ $('#sheet').innerHTML=`<div class="grab"></div><button class="x" type="button" data-close aria-label="Close">×</button><div class="mut small">${esc(CAT[p.cat].n)}${p.must?' · must-see':''}${p.sug?' · suggested by '+esc(p.by):''}${d!=null?' · '+fmtD(d)+' away':''}</div><h2>${esc(p.n)}</h2>${p.zh?`<div class="zhn zh">${esc(p.zh)}</div>`:''}${p.d?`<p>${esc(p.d)}</p>`:''}${p.pr?`<div class="card"><div class="mut small">${p.cat==='food'||p.cat==='fruit'?'Typical prices':'Ticket price per adult'}</div><div style="font-size:20px;font-weight:700;line-height:1.3;margin:2px 0 8px">${esc(p.pr)}</div><b>${esc(BK[p.bk][0])}</b><p class="small" style="margin:2px 0 0">${esc(BK[p.bk][1])}</p></div>`:''}
+ ${id==='home'?'':`<div class="card"><div class="btns" style="margin:0 0 8px"><button class="btn${v?'':' alt'}" type="button" data-vis="${esc(id)}">${v?'I visited ✓ (undo)':'I visited'}</button><button class="btn${vs.includes(ME())?'':' alt'}" type="button" data-vote="${esc(id)}">${vs.includes(ME())?'Want to go ✓':'Want to go'} · ${vs.length}</button></div><p class="small" style="margin:0">${wh.length?'<b>Visited by</b> '+esc(wh.join(', ')):'Nobody has visited yet.'}${vs.length?'<br><b>Wants to go:</b> '+esc(vs.join(', ')):''}</p></div>`}
+ <div class="btns"><a class="btn alt" href="https://maps.apple.com/?q=${encodeURIComponent(p.zh||p.n)}&ll=${p.lat},${p.lng}" target="_blank" rel="noopener">Directions</a><button class="btn alt" type="button" data-taxi="${id}">Taxi card</button><button class="btn alt" type="button" data-here="${id}">I'm here</button><button class="btn alt" type="button" data-onmap="${id}">On map</button></div>
+ ${p.g.length?`<h3>Gems</h3><ul class="gems">${p.g.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}${p.tip?`<h3>Tips</h3><p>${esc(p.tip)}</p>`:''}
+ ${id==='home'?'':`<h3>Group notes</h3>${cs.map(c=>`<div class="cm"><b>${esc(c.person)}</b> <span class="mut small">${esc(fmtT(c.created_at))}</span>${c.person===ME()?` <button type="button" class="lnk" data-delcom="${esc(c.id)}">delete</button>`:''}<div>${esc(c.body)}</div></div>`).join('')||'<p class="mut small">No notes yet. Add tips like “closed today” or “great dumplings”.</p>'}<form class="cform" id="cform" data-pid="${esc(id)}"><input id="cin" maxlength="500" placeholder="Write a note for the group" autocomplete="off"><button class="btn" type="submit">Post</button></form>`}
+ ${p.sug&&p.by===ME()?`<div class="btns"><button type="button" class="btn alt" data-delsug="${esc(p.sid)}">Delete my suggestion</button></div>`:''}`;
+ $('#sheet').classList.add('on');$('#sheet').scrollTop=keep?st:0}
 const closeSheet=()=>$('#sheet').classList.remove('on');
-function taxi(id){const p=byId[id];$('#taxi').innerHTML=`<div class="a zh">师傅，请带我去：</div><div class="b zh">${esc(p.zh)}</div>${p.addr?`<div class="zh" style="font-size:22px;margin-bottom:10px">${esc(p.addr)}</div>`:''}<div class="c">"Driver, please take me to: ${esc(p.n)}"</div><button class="btn" type="button" data-taxiclose style="margin-top:28px">Close</button>`;$('#taxi').classList.add('on')}
+function taxi(id){const p=byId[id];$('#taxi').innerHTML=`<div class="a zh">师傅，请带我去：</div><div class="b zh">${esc(p.zh||p.n)}</div>${p.addr?`<div class="zh" style="font-size:22px;margin-bottom:10px">${esc(p.addr)}</div>`:''}<div class="c">"Driver, please take me to: ${esc(p.n)}"</div><button class="btn" type="button" data-taxiclose style="margin-top:28px">Close</button>`;$('#taxi').classList.add('on')}
 
 /* One click handler for everything */
 document.addEventListener('click',e=>{const b=e.target.closest('button,[data-open]');if(!b)return;const ds=b.dataset;
+ if(ds.where){WHERE=ds.where;return}
  if(ds.tab)showTab(ds.tab);
  else if(ds.vis)toggleVis(ds.vis);
  else if(ds.open)open(ds.open);
  else if(ds.f){F=ds.f;render()}
+ else if(ds.vote)toggleVote(ds.vote);
+ else if(ds.iam)setMe(ds.iam);
+ else if(ds.delcom){act('delcom',{id:ds.delcom})}
+ else if(ds.delsug){const id='s-'+ds.delsug;closeSheet();act('delsug',{id:ds.delsug});if(SEL===id)SEL=null}
+ else if(b.id==='sugbtn')openSug();
+ else if(b.id==='chname')openWho();
  else if(ds.todo){S.todo=S.todo||{};S.todo[ds.todo]=!S.todo[ds.todo];save();render()}
  else if(ds.here){setLoc(byId[ds.here].lat,byId[ds.here].lng,'manual');closeSheet();showTab('near')}
  else if(ds.taxi)taxi(ds.taxi);
@@ -1149,14 +1255,23 @@ document.addEventListener('click',e=>{const b=e.target.closest('button,[data-ope
  else if(ds.onmap){const p=byId[ds.onmap];closeSheet();showTab('map');if(S.loc&&dOf(p)<15000)fitPts([p,S.loc]);else focusPt(p.lat,p.lng,3,16)}
  else if(b.id==='nextgem'){ci++;render()}
  else if(b.id==='nset'){showTab('map');setSet(true)}
- else if(b.id==='showtrail'){showTab('map');fitPts(S.vis.map(v=>byId[v.id]).filter(Boolean))}
- else if(b.id==='copy'){const txt=S.vis.map(v=>byId[v.id]?new Date(v.t).toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'  '+byId[v.id].n:'').filter(Boolean).join('\n');const ta=$('#logtxt');
+ else if(b.id==='showtrail'){showTab('map');fitPts(myVis().map(v=>byId[v.id]).filter(Boolean))}
+ else if(b.id==='copy'){const txt=myVis().map(v=>byId[v.id]?new Date(v.t).toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'  '+byId[v.id].n:'').filter(Boolean).join('\n');const ta=$('#logtxt');
   const done=()=>{b.textContent='Copied'};const fall=()=>{ta.style.display='block';ta.value=txt;ta.select();b.textContent='Select & copy below'};
   try{navigator.clipboard.writeText(txt).then(done,fall)}catch(_){fall()}}
 });
+document.addEventListener('submit',e=>{e.preventDefault();const f=e.target;
+ if(f.id==='cform'){const v=$('#cin').value.trim();if(!v)return;$('#cin').value='';$('#cin').blur();act('com',{id:uid(),place_id:f.dataset.pid,person:ME(),body:v.slice(0,500),created_at:new Date().toISOString()})}
+ else if(f.id==='wform')setMe($('#whoin').value);
+ else if(f.id==='gform')tryCode($('#gin').value);
+ else if(f.id==='sform'){const n=$('#sn').value.trim();if(!n)return;const w=(e.submitter&&e.submitter.dataset.where)||WHERE;
+  PICK={id:uid(),name:n.slice(0,80),zh:$('#sz').value.trim().slice(0,120),note:$('#sd').value.trim().slice(0,300),cat:$('#sc').value,person:ME(),created_at:new Date().toISOString()};
+  $('#sn').blur();closeSheet();if(w==='here'&&S.loc)finishSug(S.loc.lat,S.loc.lng);else{showTab('map');setSet(true,'Tap the map where "'+n.slice(0,40)+'" is')}}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeSheet();$('#taxi').classList.remove('on')}});
 
+mergeSugs();if(!online()||S.me)migrate();
 bg();chip();showTab(tab);setVB();startGPS();lStart();
+if(online()){if(!S.code)openGate();else{if(!S.me)openWho();flush()}setInterval(()=>{if(document.visibilityState==='visible')flush()},20000);addEventListener('online',()=>flush());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')flush()})}
 }
 </script>
 </body>
